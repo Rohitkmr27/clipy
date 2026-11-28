@@ -190,6 +190,28 @@ describe.skipIf(!enabled)("Linux capture on a virtual display", () => {
     expect(await session.stop()).toBe(a);
   });
 
+  it("pauses for 2 s, resumes, and excludes the pause from duration and sidecar", async () => {
+    const out = join(dir, "paused.mp4");
+    const session = await startCapture({ outPath: out, xDisplay: display.display, fps: 30 });
+    await new Promise((r) => setTimeout(r, 1000));
+    await session.pause();
+    await new Promise((r) => setTimeout(r, 2000));
+    await session.resume();
+    await new Promise((r) => setTimeout(r, 1000));
+    const result = await session.stop();
+
+    expect(decodes(out)).toBe(true);
+    const info = ffprobe(out);
+    expect(info.duration).toBeGreaterThan(1.4);
+    expect(info.duration).toBeLessThan(3.0);
+    expect(result.durationMs).toBeGreaterThan(1400);
+    expect(result.durationMs).toBeLessThan(3000);
+    for (const e of result.interactions) {
+      expect(e.time_ms).toBeGreaterThanOrEqual(0);
+      expect(e.time_ms).toBeLessThanOrEqual(result.durationMs);
+    }
+  });
+
   it("refuses a display that does not exist", async () => {
     await expect(startCapture({ outPath: join(dir, "nope.mp4"), xDisplay: display.display, source: "display:3" })).rejects.toThrow(/does not exist/);
   });

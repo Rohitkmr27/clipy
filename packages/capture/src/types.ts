@@ -64,6 +64,8 @@ export interface CaptureSession {
    * stop() still has to be called to collect the result.
    */
   readonly ended: Promise<void>;
+  pause(): Promise<void>;
+  resume(): Promise<void>;
   stop(): Promise<CaptureResult>;
   abort(): Promise<void>;
 }

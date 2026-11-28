@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSampleLine, samplesToEvents, type PointerSample } from "../src/sidecar.js";
+import { parseSampleLine, samplesToEvents, samplesToEventsInSegments, type PointerSample } from "../src/sidecar.js";
 import { encodePowerShell, LINUX_POINTER_SCRIPT, MAC_POINTER_SCRIPT, windowsPointerScript } from "../src/scripts.js";
 
 const T0 = 1_700_000_000_000;
@@ -137,6 +137,53 @@ describe("samplesToEvents", () => {
         else if (firstDown) expect(firstDown.time_ms).toBeGreaterThanOrEqual(released.t - T0);
       }
     }
+  });
+});
+
+describe("samplesToEventsInSegments", () => {
+  it("drops samples taken while paused and shifts later ones onto the video clock", () => {
+    const events = samplesToEventsInSegments(
+      [
+        s(0, 10, 10),
+        s(500, 20, 20),
+        s(1500, 99, 99), // during 2 s pause — must be dropped
+        s(2500, 88, 88, 1), // button down during pause — must be dropped
+        s(3200, 30, 30),
+        s(3800, 40, 40),
+      ],
+      [
+        { startedAt: T0, endedAt: T0 + 1000 },
+        { startedAt: T0 + 3000, endedAt: T0 + 4000 },
+      ],
+    );
+    expect(events).toEqual([
+      { kind: "move", time_ms: 0, x: 10, y: 10 },
+      { kind: "move", time_ms: 500, x: 20, y: 20 },
+      { kind: "move", time_ms: 1200, x: 30, y: 30 },
+      { kind: "move", time_ms: 1800, x: 40, y: 40 },
+    ]);
+  });
+
+  it("closes a button held before pause when released during the pause", () => {
+    const events = samplesToEventsInSegments(
+      [
+        s(0, 10, 10, 0),
+        s(200, 10, 10, 1), // pressed in segment 0
+        s(1200, 50, 50, 0), // released while paused (dropped)
+        s(2100, 60, 60, 0), // segment 1 starts with button up
+      ],
+      [
+        { startedAt: T0, endedAt: T0 + 500 },
+        { startedAt: T0 + 2000, endedAt: T0 + 2500 },
+      ],
+      1000,
+    );
+    expect(events).toEqual([
+      { kind: "move", time_ms: 0, x: 10, y: 10 },
+      { kind: "down", time_ms: 200, x: 10, y: 10, button: 1 },
+      { kind: "move", time_ms: 600, x: 60, y: 60 },
+      { kind: "up", time_ms: 600, x: 60, y: 60, button: 1 },
+    ]);
   });
 });
 
