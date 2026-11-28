@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
+import { isRegistered } from "@tauri-apps/plugin-global-shortcut";
 import { useTranslations } from "use-intl";
 import {
   cancelTalkKeyCapture,
@@ -57,15 +58,20 @@ function hotkeyFromEvent(e: KeyboardEvent): string | null {
 export function ShortcutsEditor({
   stopHotkey,
   onStopHotkeyChange,
+  clipboardEnabled = true,
   onChange,
 }: {
   stopHotkey: string;
   onStopHotkeyChange: (hotkey: string) => Promise<void>;
+  /** Whether clipboard history is enabled (when false, its key is dormant, not clashed). */
+  clipboardEnabled?: boolean;
   /** Called with the fresh rows after any change. */
   onChange?: (rows: RecorderShortcutDto[]) => void;
 }) {
   const t = useTranslations("desktop.shortcuts");
+  const idPrefix = useId();
   const [rows, setRows] = useState<RecorderShortcutDto[]>([]);
+  const [stopRegistered, setStopRegistered] = useState(true);
   const [listening, setListening] = useState<RecorderShortcutAction | "stop" | "talk" | null>(null);
   const [talk, setTalk] = useState<TalkSettingsDto | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +85,25 @@ export function ShortcutsEditor({
       })
       .catch((err) => setError(String(err)));
   }, [onChange]);
-  useEffect(refresh, [refresh]);
+  useEffect(refresh, [refresh, clipboardEnabled]);
+
+  useEffect(() => {
+    if (!stopHotkey) {
+      setStopRegistered(true);
+      return;
+    }
+    let cancelled = false;
+    isRegistered(stopHotkey)
+      .then((ok) => {
+        if (!cancelled) setStopRegistered(ok);
+      })
+      .catch(() => {
+        if (!cancelled) setStopRegistered(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stopHotkey]);
 
   const refreshTalk = useCallback(() => {
     getTalkSettings()
@@ -178,6 +202,8 @@ export function ShortcutsEditor({
     onClick,
     onClear,
     pressText,
+    warning,
+    warningId,
   }: {
     active: boolean;
     caps: string[];
@@ -185,55 +211,10 @@ export function ShortcutsEditor({
     onClick: () => void;
     onClear?: () => void;
     pressText: string;
+    warning?: string;
+    warningId?: string;
   }) => (
-    <div
-      className={`flex h-11 w-full items-center gap-2 rounded-xl border bg-surface px-2.5 transition-colors ${
-        active ? "border-flash-500 ring-2 ring-flash-500/25" : "border-subtle"
-      }`}
-    >
-      <button
-        type="button"
-        disabled={busy}
-        onClick={onClick}
-        aria-label={label}
-        className="flex h-full min-w-0 flex-1 items-center text-left"
-      >
-        {active ? (
-          <span className="text-[12px] text-ink-secondary">{pressText}</span>
-        ) : caps.length === 0 ? (
-          <span className="text-[12px] text-ink-secondary">{t("clickToSet")}</span>
-        ) : (
-          <span className="flex items-center gap-1">
-            {caps.map((cap, i) => (
-              <kbd
-                key={`${cap}-${i}`}
-                className="inline-flex h-7 min-w-[26px] items-center justify-center whitespace-nowrap rounded-md border border-strong bg-row px-1.5 font-sans text-[12px] font-semibold text-ink-text"
-              >
-                {cap}
-              </kbd>
-            ))}
-          </span>
-        )}
-      </button>
-      {onClear && caps.length > 0 && !active && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onClear}
-          aria-label={t("clearLabel")}
-          title={t("clear")}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-text text-canvas hover:bg-ink-text/80"
-        >
-          <Icon name="close" size={12} />
-        </button>
-      )}
-    </div>
-  );
-
-  const field = (target: RecorderShortcutAction | "stop", hotkey: string, clearable: boolean) => {
-    const active = listening === target;
-    const caps = keycaps(hotkey);
-    return (
+    <>
       <div
         className={`flex h-11 w-full items-center gap-2 rounded-xl border bg-surface px-2.5 transition-colors ${
           active ? "border-flash-500 ring-2 ring-flash-500/25" : "border-subtle"
@@ -242,15 +223,13 @@ export function ShortcutsEditor({
         <button
           type="button"
           disabled={busy}
-          onClick={() => setListening(active ? null : target)}
-          aria-label={(() => {
-            const name = target === "stop" ? t("stopName") : t(`rows.${target}.label`);
-            return hotkey ? t("fieldLabelSet", { name, hotkey: formatHotkey(hotkey) }) : t("fieldLabel", { name });
-          })()}
+          onClick={onClick}
+          aria-label={label}
+          aria-describedby={warning ? warningId : undefined}
           className="flex h-full min-w-0 flex-1 items-center text-left"
         >
           {active ? (
-            <span className="text-[12px] text-ink-secondary">{t("pressKeys")}</span>
+            <span className="text-[12px] text-ink-secondary">{pressText}</span>
           ) : caps.length === 0 ? (
             <span className="text-[12px] text-ink-secondary">{t("clickToSet")}</span>
           ) : (
@@ -266,11 +245,11 @@ export function ShortcutsEditor({
             </span>
           )}
         </button>
-        {clearable && hotkey && !active && (
+        {onClear && caps.length > 0 && !active && (
           <button
             type="button"
             disabled={busy}
-            onClick={() => void commit(target as RecorderShortcutAction, "")}
+            onClick={onClear}
             aria-label={t("clearLabel")}
             title={t("clear")}
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-text text-canvas hover:bg-ink-text/80"
@@ -279,13 +258,33 @@ export function ShortcutsEditor({
           </button>
         )}
       </div>
-    );
+      {warning && (
+        <p id={warningId} className="mt-1 text-[12px] leading-snug text-flash-600">
+          {warning}
+        </p>
+      )}
+    </>
+  );
+
+  const field = (target: RecorderShortcutAction | "stop", hotkey: string, clearable: boolean, registered = true) => {
+    const name = target === "stop" ? t("stopName") : t(`rows.${target}.label`);
+    const unregistered = Boolean(hotkey) && !registered;
+    return keyField({
+      active: listening === target,
+      caps: keycaps(hotkey),
+      label: hotkey ? t("fieldLabelSet", { name, hotkey: formatHotkey(hotkey) }) : t("fieldLabel", { name }),
+      onClick: () => setListening(listening === target ? null : target),
+      onClear: clearable ? () => void commit(target as RecorderShortcutAction, "") : undefined,
+      pressText: t("pressKeys"),
+      warning: unregistered ? t("notRegistered") : undefined,
+      warningId: `${idPrefix}-${target}-warning`,
+    });
   };
 
   return (
     <div>
       <Row label={t("startStop")} hint={t("worksAnywhere")}>
-        {field("stop", stopHotkey, false)}
+        {field("stop", stopHotkey, false, stopRegistered)}
       </Row>
       {talk?.supported && (
         <Row label={t("talk.label")} hint={t("talk.hint")}>
@@ -307,9 +306,10 @@ export function ShortcutsEditor({
       )}
       {ROWS.map((action) => {
         const current = rows.find((r) => r.action === action);
+        const dormant = action === "clipboard_history" && !clipboardEnabled;
         return (
           <Row key={action} label={t(`rows.${action}.label`)} hint={t(`rows.${action}.hint`)}>
-            {field(action, current?.hotkey ?? "", true)}
+            {field(action, current?.hotkey ?? "", true, dormant ? true : (current?.registered ?? true))}
           </Row>
         );
       })}

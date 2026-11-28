@@ -497,7 +497,8 @@
         "fn": "fn",
         "right_shift": "Right ⇧"
       }
-    }
+    },
+    "notRegistered": "Another app or shortcut already uses this key."
   },
   "effects": {
     "title": "Effects",
